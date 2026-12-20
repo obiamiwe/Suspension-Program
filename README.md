@@ -191,6 +191,30 @@ Streamlit / Web deployment version
 
 GitHub Pages deployment
 
+Python Core (suspension_core.py)
+
+A Python version of the same model, built for reliability and fatigue work.
+
+Same equation and RK4 solver as the dashboard
+
+ISO 8608 random road profiles (classes A to H) at a chosen vehicle speed
+
+Outputs spring force (with and without static preload), damper force, suspension travel, and body acceleration over time
+
+Tests check it against the analytical transmissibility, the damped natural frequency, and the ISO 8608 road variance
+
+pip install -r requirements.txt
+python suspension_core.py        # demo plot on a class C road
+python -m pytest                 # run the checks
+
+Example:
+
+from suspension_core import QuarterCar, iso8608_road, simulate
+car = QuarterCar(m=250, k=15000, c=1500)
+road = iso8608_road("C", speed=20, distance=1000)
+out = simulate(car, road)
+out["spring_force_total"]  # N, time history for fatigue analysis
+
 How to Run
 
 If simulation is Python-based:

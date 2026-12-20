@@ -678,13 +678,18 @@ function runSimulation() {
   const r_arr = new Float32Array(N);
 
   let x = 0, v = 0;
+  let rPrev = 0;
 
   for (let i = 0; i < N; i++) {
     const time = i * DT;
     const r = getRoad(roadProfile, time, bump, rng);
+    // Road velocity r' (backward difference). The damper acts on the
+    // relative velocity (x' - r'), matching m x'' + c(x' - r') + k(x - r) = 0.
+    const rDot = i === 0 ? 0 : (r - rPrev) / DT;
+    rPrev = r;
 
     function accel(xi, vi, ri) {
-      return (-c * (vi - 0) - k * (xi - ri)) / m;
+      return (-c * (vi - rDot) - k * (xi - ri)) / m;
     }
 
     const k1v = accel(x, v, r);
