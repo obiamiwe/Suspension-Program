@@ -1,0 +1,514 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SuspensionSim: Quarter-Car Dynamics</title>
+<style>
+  :root {
+    --bg: #0e1014;
+    --panel: #161920;
+    --line: #262b35;
+    --text: #e4e7ec;
+    --muted: #8b93a3;
+    --accent: #f5a623;   /* body / primary */
+    --road: #4db8ff;
+    --good: #3ddc84;
+    --warn: #f5a623;
+    --bad: #ff5c7a;
+    --radius: 10px;
+    --font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    --mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg); color: var(--text); font: 15px/1.4 var(--font); }
+
+  header { padding: 20px 28px; border-bottom: 1px solid var(--line); }
+  header h1 { font-size: 20px; font-weight: 600; }
+  header p { color: var(--muted); font-size: 13px; margin-top: 2px; }
+  header code { font-family: var(--mono); color: var(--text); }
+
+  main { display: grid; grid-template-columns: 280px 1fr; gap: 20px; padding: 20px 28px; }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; }
+  .panel h2 { font-size: 13px; font-weight: 600; color: var(--muted); margin-bottom: 12px; }
+
+  /* Controls */
+  .control { margin-bottom: 16px; }
+  .control label { display: flex; justify-content: space-between; font-size: 14px; margin-bottom: 6px; }
+  .control output { font-family: var(--mono); color: var(--accent); }
+  input[type=range] { width: 100%; accent-color: var(--accent); }
+
+  .segmented { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .segmented button {
+    padding: 8px; border-radius: 6px; border: 1px solid var(--line);
+    background: transparent; color: var(--muted); font: inherit; font-size: 13px; cursor: pointer;
+  }
+  .segmented button.active { border-color: var(--accent); color: var(--text); background: #f5a62314; }
+
+  .regen { margin-top: 8px; width: 100%; padding: 6px; border-radius: 6px; border: 1px solid var(--line);
+           background: transparent; color: var(--muted); font: inherit; font-size: 13px; cursor: pointer; }
+  .regen[hidden] { display: none; }
+
+  /* Metrics */
+  .metrics { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 20px; }
+  @media (max-width: 700px) { .metrics { grid-template-columns: repeat(2, 1fr); } }
+  .metric .label { font-size: 12px; color: var(--muted); }
+  .metric .value { font: 600 22px var(--mono); margin-top: 4px; }
+  .metric .sub { font-size: 12px; color: var(--muted); margin-top: 2px; }
+  .good { color: var(--good); } .warn { color: var(--warn); } .bad { color: var(--bad); }
+
+  /* Plots */
+  .plots { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+  @media (max-width: 1100px) { .plots { grid-template-columns: 1fr; } }
+  canvas { display: block; width: 100%; height: 220px; }
+  .legend { display: flex; gap: 14px; font-size: 12px; color: var(--muted); margin-top: 6px; }
+  .legend i { display: inline-block; width: 10px; height: 3px; vertical-align: middle; margin-right: 5px; }
+
+  .anim-controls { display: flex; gap: 8px; align-items: center; margin-top: 8px; font-size: 13px; color: var(--muted); }
+  .anim-controls button, .anim-controls select {
+    padding: 5px 10px; border-radius: 6px; border: 1px solid var(--line);
+    background: transparent; color: var(--text); font: inherit; cursor: pointer;
+  }
+  .anim-controls select option { background: var(--panel); }
+
+  footer { padding: 12px 28px 24px; color: var(--muted); font-size: 12px; }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>SuspensionSim</h1>
+  <p>Quarter-car model, <code>m x'' + c(x' − r') + k(x − r) = 0</code>, solved with RK4</p>
+</header>
+
+<main>
+  <aside class="panel">
+    <h2>Parameters</h2>
+    <div class="control">
+      <label for="m">Mass <output id="m-out"></output></label>
+      <input type="range" id="m" min="50" max="600" step="5" value="250">
+    </div>
+    <div class="control">
+      <label for="k">Spring stiffness <output id="k-out"></output></label>
+      <input type="range" id="k" min="2000" max="50000" step="500" value="15000">
+    </div>
+    <div class="control">
+      <label for="c">Damping <output id="c-out"></output></label>
+      <input type="range" id="c" min="0" max="5000" step="50" value="1500">
+    </div>
+    <div class="control">
+      <label for="amp">Road amplitude <output id="amp-out"></output></label>
+      <input type="range" id="amp" min="1" max="40" step="0.5" value="5">
+    </div>
+
+    <h2>Road</h2>
+    <div class="segmented" id="road">
+      <button data-road="bump" class="active">Bump</button>
+      <button data-road="pothole">Pothole</button>
+      <button data-road="sine">Sine</button>
+      <button data-road="random">Random</button>
+    </div>
+    <button class="regen" id="regen" hidden>New random road</button>
+  </aside>
+
+  <section>
+    <div class="metrics">
+      <div class="panel metric">
+        <div class="label">Natural frequency</div>
+        <div class="value" id="fn"></div>
+        <div class="sub" id="wn"></div>
+      </div>
+      <div class="panel metric">
+        <div class="label">Damping ratio ζ</div>
+        <div class="value" id="zeta"></div>
+        <div class="sub" id="zeta-class"></div>
+      </div>
+      <div class="panel metric">
+        <div class="label">Max suspension travel</div>
+        <div class="value" id="travel"></div>
+        <div class="sub" id="peak-x"></div>
+      </div>
+      <div class="panel metric">
+        <div class="label">Ride comfort (RMS accel.)</div>
+        <div class="value" id="rms"></div>
+        <div class="sub" id="comfort"></div>
+      </div>
+    </div>
+
+    <div class="plots">
+      <div class="panel">
+        <h2>Displacement</h2>
+        <canvas id="plot-x"></canvas>
+        <div class="legend"><span><i style="background:var(--accent)"></i>Body x</span><span><i style="background:var(--road)"></i>Road r</span></div>
+      </div>
+      <div class="panel">
+        <h2>Body acceleration</h2>
+        <canvas id="plot-a"></canvas>
+      </div>
+      <div class="panel">
+        <h2>Transmissibility |X/R|</h2>
+        <canvas id="plot-t"></canvas>
+      </div>
+      <div class="panel">
+        <h2>Animation</h2>
+        <canvas id="anim"></canvas>
+        <div class="anim-controls">
+          <button id="play">Pause</button>
+          <button id="restart">Restart</button>
+          <label>Speed
+            <select id="speed">
+              <option value="0.25">0.25×</option>
+              <option value="0.5">0.5×</option>
+              <option value="1" selected>1×</option>
+              <option value="2">2×</option>
+            </select>
+          </label>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer>Obi Umeh · Comfort bands follow ISO 2631-1 (unweighted RMS acceleration, so treat them as approximate).</footer>
+
+<script>
+// ─────────────────────────────────────────────
+//  Simulation
+// ─────────────────────────────────────────────
+const DT = 0.002;         // s
+const T_END = 6.0;        // s
+const N = Math.round(T_END / DT);
+const G = 9.81;
+
+const state = { road: 'bump', seed: 1, sim: null };
+
+// Small seeded RNG so "random" roads stay put until you ask for a new one.
+function mulberry32(a) {
+  return () => {
+    a |= 0; a = a + 0x6D2B79F5 | 0;
+    let t = Math.imul(a ^ a >>> 15, 1 | a);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  };
+}
+
+// Smooth bump shape (half-cosine) so the road velocity r' stays finite.
+function cosBump(t, start, width, height) {
+  if (t < start || t > start + width) return 0;
+  return height * 0.5 * (1 - Math.cos(2 * Math.PI * (t - start) / width));
+}
+
+// Road height r(t) in metres, sampled at every step.
+function makeRoad(type, amp, seed) {
+  const r = new Float64Array(N);
+  if (type === 'random') {
+    // Sum of sines with a 1/f amplitude falloff: rough but smooth enough to differentiate.
+    const rand = mulberry32(seed);
+    const comps = Array.from({ length: 40 }, (_, i) => {
+      const f = 0.3 + i * 0.25;                      // Hz
+      return { f, a: 1 / f, p: rand() * 2 * Math.PI };
+    });
+    let peak = 0;
+    for (let i = 0; i < N; i++) {
+      const t = i * DT;
+      let s = 0;
+      for (const c of comps) s += c.a * Math.sin(2 * Math.PI * c.f * t + c.p);
+      r[i] = s;
+      peak = Math.max(peak, Math.abs(s));
+    }
+    for (let i = 0; i < N; i++) r[i] *= amp / peak;   // scale so the peak equals amp
+    return r;
+  }
+  for (let i = 0; i < N; i++) {
+    const t = i * DT;
+    if (type === 'bump')    r[i] = cosBump(t, 0.5, 0.15, amp);
+    if (type === 'pothole') r[i] = -cosBump(t, 0.5, 0.08, 1.2 * amp) - cosBump(t, 2.0, 0.08, 0.8 * amp);
+    if (type === 'sine')    r[i] = t < 4 ? 0.6 * amp * Math.sin(2 * Math.PI * 1.5 * t) : 0;
+  }
+  return r;
+}
+
+function simulate({ m, k, c }, r) {
+  // Road velocity by central difference.
+  const rd = new Float64Array(N);
+  for (let i = 0; i < N; i++) {
+    const a = r[Math.max(i - 1, 0)], b = r[Math.min(i + 1, N - 1)];
+    rd[i] = (b - a) / ((Math.min(i + 1, N - 1) - Math.max(i - 1, 0)) * DT);
+  }
+  const accel = (x, v, ri, rdi) => (-c * (v - rdi) - k * (x - ri)) / m;
+
+  const x = new Float64Array(N), v = new Float64Array(N), a = new Float64Array(N);
+  let xi = 0, vi = 0;
+  for (let i = 0; i < N; i++) {
+    x[i] = xi; v[i] = vi; a[i] = accel(xi, vi, r[i], rd[i]);
+    if (i === N - 1) break;
+    // Road input at start, midpoint and end of the step.
+    const r0 = r[i], r1 = r[i + 1], rm = (r0 + r1) / 2;
+    const d0 = rd[i], d1 = rd[i + 1], dm = (d0 + d1) / 2;
+    const k1x = vi,               k1v = accel(xi, vi, r0, d0);
+    const k2x = vi + DT/2 * k1v,  k2v = accel(xi + DT/2 * k1x, vi + DT/2 * k1v, rm, dm);
+    const k3x = vi + DT/2 * k2v,  k3v = accel(xi + DT/2 * k2x, vi + DT/2 * k2v, rm, dm);
+    const k4x = vi + DT * k3v,    k4v = accel(xi + DT * k3x, vi + DT * k3v, r1, d1);
+    xi += DT / 6 * (k1x + 2*k2x + 2*k3x + k4x);
+    vi += DT / 6 * (k1v + 2*k2v + 2*k3v + k4v);
+  }
+
+  let maxTravel = 0, maxX = 0, sumA2 = 0;
+  for (let i = 0; i < N; i++) {
+    maxTravel = Math.max(maxTravel, Math.abs(x[i] - r[i]));
+    maxX = Math.max(maxX, Math.abs(x[i]));
+    sumA2 += a[i] * a[i];
+  }
+  return { x, r, a, maxTravel, maxX, rmsA: Math.sqrt(sumA2 / N) };
+}
+
+// Analytical base-excitation transmissibility |X/R|.
+function transmissibility({ m, k, c }, w) {
+  return Math.hypot(k, c * w) / Math.hypot(k - m * w * w, c * w);
+}
+
+// ─────────────────────────────────────────────
+//  Plotting
+// ─────────────────────────────────────────────
+const css = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+
+function setupCanvas(cv) {
+  const dpr = window.devicePixelRatio || 1;
+  const w = cv.clientWidth, h = cv.clientHeight;
+  cv.width = w * dpr; cv.height = h * dpr;
+  const ctx = cv.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+  return { ctx, w, h };
+}
+
+function niceTicks(lo, hi, count = 5) {
+  const step0 = (hi - lo) / count;
+  const mag = 10 ** Math.floor(Math.log10(step0));
+  const step = [1, 2, 5, 10].map(s => s * mag).find(s => s >= step0);
+  const ticks = [];
+  for (let t = Math.ceil(lo / step) * step; t <= hi + 1e-9; t += step) ticks.push(+t.toFixed(10));
+  return ticks;
+}
+
+// Generic line plot. series: [{ x: [], y: [], color }]
+function linePlot(cv, series, { xLabel, yLabel, yLog = false, markers = [] }) {
+  const { ctx, w, h } = setupCanvas(cv);
+  const pad = { l: 48, r: 16, t: 10, b: 40 };
+  const tf = yLog ? Math.log10 : (y => y);
+
+  let xMin = Infinity, xMax = -Infinity, yMin = Infinity, yMax = -Infinity;
+  for (const s of series) for (let i = 0; i < s.x.length; i++) {
+    xMin = Math.min(xMin, s.x[i]); xMax = Math.max(xMax, s.x[i]);
+    yMin = Math.min(yMin, tf(s.y[i])); yMax = Math.max(yMax, tf(s.y[i]));
+  }
+  if (yMax - yMin < 1e-9) { yMin -= 1; yMax += 1; }
+  const yPad = (yMax - yMin) * 0.08; yMin -= yPad; yMax += yPad;
+
+  const px = x => pad.l + (x - xMin) / (xMax - xMin) * (w - pad.l - pad.r);
+  const py = y => h - pad.b - (tf(y) - yMin) / (yMax - yMin) * (h - pad.t - pad.b);
+
+  // Grid and tick labels
+  ctx.font = `11px ${css('--mono')}`;
+  ctx.fillStyle = css('--muted');
+  ctx.strokeStyle = css('--line');
+  ctx.lineWidth = 1;
+  const yTicks = yLog
+    ? [0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50].filter(v => Math.log10(v) >= yMin && Math.log10(v) <= yMax)
+    : niceTicks(yMin, yMax);
+  ctx.textAlign = 'right';
+  for (const t of yTicks) {
+    const y = py(t);
+    ctx.beginPath(); ctx.moveTo(pad.l, y); ctx.lineTo(w - pad.r, y); ctx.stroke();
+    ctx.fillText(t, pad.l - 6, y + 4);
+  }
+  ctx.textAlign = 'center';
+  for (const t of niceTicks(xMin, xMax, 6)) ctx.fillText(t, px(t), h - pad.b + 16);
+  ctx.fillText(xLabel, pad.l + (w - pad.l - pad.r) / 2, h - 4);
+  ctx.textAlign = 'left';
+  ctx.fillText(yLabel, 4, pad.t + 2);
+
+  // Lines
+  for (const s of series) {
+    ctx.strokeStyle = s.color; ctx.lineWidth = s.width || 1.8;
+    ctx.beginPath();
+    for (let i = 0; i < s.x.length; i++) {
+      const X = px(s.x[i]), Y = py(s.y[i]);
+      i ? ctx.lineTo(X, Y) : ctx.moveTo(X, Y);
+    }
+    ctx.stroke();
+  }
+
+  // Optional point markers with labels
+  for (const mk of markers) {
+    ctx.fillStyle = mk.color;
+    ctx.beginPath(); ctx.arc(px(mk.x), py(mk.y), 4, 0, 2 * Math.PI); ctx.fill();
+    ctx.textAlign = 'left';
+    ctx.fillText(mk.label, px(mk.x) + 8, py(mk.y) - 6);
+  }
+}
+
+// ─────────────────────────────────────────────
+//  Animation
+// ─────────────────────────────────────────────
+const anim = { frame: 0, playing: true, speed: 1, last: null };
+
+function drawAnim() {
+  const cv = document.getElementById('anim');
+  const { ctx, w, h } = setupCanvas(cv);
+  const d = state.sim;
+  if (!d) return;
+  const i = Math.min(Math.floor(anim.frame), N - 1);
+  const scale = 400;                        // px per metre (exaggerated)
+  const cx = w / 2, base = h - 40;
+  const roadY = base - d.r[i] * scale;
+  const wheelR = 20;
+  const wheelY = roadY - wheelR;
+  const bodyBottom = base - 95 - d.x[i] * scale;
+
+  // Road
+  ctx.fillStyle = '#1c2433'; ctx.fillRect(0, roadY, w, h - roadY);
+  ctx.strokeStyle = css('--road'); ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(0, roadY); ctx.lineTo(w, roadY); ctx.stroke();
+
+  // Wheel
+  ctx.fillStyle = '#3a3f4b';
+  ctx.beginPath(); ctx.arc(cx, wheelY, wheelR, 0, 2 * Math.PI); ctx.fill();
+
+  // Spring (zigzag) and damper between wheel top and body
+  const top = bodyBottom, bot = wheelY - wheelR + 2;
+  ctx.strokeStyle = css('--accent'); ctx.lineWidth = 2;
+  ctx.beginPath();
+  const coils = 10;
+  for (let j = 0; j <= coils; j++) {
+    const y = bot + (top - bot) * j / coils;
+    const xOff = (j === 0 || j === coils) ? 0 : (j % 2 ? 10 : -10);
+    j ? ctx.lineTo(cx - 28 + xOff, y) : ctx.moveTo(cx - 28, y);
+  }
+  ctx.stroke();
+  ctx.strokeStyle = css('--road'); ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.moveTo(cx + 28, bot); ctx.lineTo(cx + 28, top); ctx.stroke();
+  ctx.fillStyle = css('--panel');
+  ctx.fillRect(cx + 21, (top + bot) / 2 - 10, 14, 20);
+  ctx.lineWidth = 1.5; ctx.strokeRect(cx + 21, (top + bot) / 2 - 10, 14, 20);
+
+  // Body
+  ctx.fillStyle = '#c0392b';
+  ctx.beginPath(); ctx.roundRect(cx - 80, top - 36, 160, 36, 6); ctx.fill();
+
+  // Readout
+  ctx.fillStyle = css('--muted'); ctx.font = `12px ${css('--mono')}`; ctx.textAlign = 'left';
+  ctx.fillText(`t = ${(i * DT).toFixed(2)} s`, 10, 18);
+  ctx.fillText(`x = ${(d.x[i] * 100).toFixed(1)} cm`, 10, 34);
+}
+
+function tick(ts) {
+  if (anim.playing && anim.last !== null) {
+    anim.frame = (anim.frame + (ts - anim.last) / 1000 / DT * anim.speed) % N;
+  }
+  anim.last = ts;
+  drawAnim();
+  requestAnimationFrame(tick);
+}
+
+// ─────────────────────────────────────────────
+//  UI
+// ─────────────────────────────────────────────
+const $ = id => document.getElementById(id);
+
+function params() {
+  return { m: +$('m').value, k: +$('k').value, c: +$('c').value, amp: +$('amp').value / 100 };
+}
+
+function setRating(el, text, level) {
+  el.textContent = text;
+  el.className = 'sub ' + level;
+}
+
+function update() {
+  const p = params();
+  $('m-out').textContent = `${p.m} kg`;
+  $('k-out').textContent = `${p.k} N/m`;
+  $('c-out').textContent = `${p.c} N·s/m`;
+  $('amp-out').textContent = `${(p.amp * 100).toFixed(1)} cm`;
+
+  const road = makeRoad(state.road, p.amp, state.seed);
+  const d = simulate(p, road);
+  state.sim = d;
+
+  // Metrics
+  const wn = Math.sqrt(p.k / p.m);
+  const zeta = p.c / (2 * Math.sqrt(p.k * p.m));
+  $('fn').textContent = `${(wn / (2 * Math.PI)).toFixed(2)} Hz`;
+  $('wn').textContent = `ωn = ${wn.toFixed(2)} rad/s`;
+  $('zeta').textContent = zeta.toFixed(3);
+  setRating($('zeta-class'),
+    zeta < 1 ? 'Underdamped' : zeta === 1 ? 'Critically damped' : 'Overdamped',
+    zeta < 0.1 ? 'bad' : zeta < 0.2 || zeta > 0.7 ? 'warn' : 'good');
+  $('travel').textContent = `${(d.maxTravel * 100).toFixed(1)} cm`;
+  $('peak-x').textContent = `Peak body motion ${(d.maxX * 100).toFixed(1)} cm`;
+  $('rms').textContent = `${(d.rmsA / G).toFixed(3)} g`;
+  // ISO 2631-1 comfort bands (m/s² RMS)
+  const a = d.rmsA;
+  const [label, level] =
+    a < 0.315 ? ['Not uncomfortable', 'good'] :
+    a < 0.63  ? ['A little uncomfortable', 'good'] :
+    a < 1.0   ? ['Fairly uncomfortable', 'warn'] :
+    a < 1.6   ? ['Uncomfortable', 'warn'] :
+                ['Very uncomfortable', 'bad'];
+  setRating($('comfort'), label, level);
+
+  // Plots
+  const t = Array.from({ length: N }, (_, i) => i * DT);
+  linePlot($('plot-x'), [
+    { x: t, y: Array.from(d.r, v => v * 100), color: css('--road'), width: 1.4 },
+    { x: t, y: Array.from(d.x, v => v * 100), color: css('--accent') },
+  ], { xLabel: 'time (s)', yLabel: 'cm' });
+
+  linePlot($('plot-a'), [
+    { x: t, y: Array.from(d.a, v => v / G), color: css('--bad') },
+  ], { xLabel: 'time (s)', yLabel: 'g' });
+
+  const fs = [], T = [];
+  for (let i = 0; i < 300; i++) { const f = 0.05 + i * 0.02; fs.push(f); T.push(transmissibility(p, 2 * Math.PI * f)); }
+  const iPeak = T.indexOf(Math.max(...T));
+  linePlot($('plot-t'), [
+    { x: fs, y: fs.map(() => 1), color: css('--line'), width: 1 },
+    { x: fs, y: T, color: css('--road') },
+  ], {
+    xLabel: 'frequency (Hz)', yLabel: '×', yLog: true,
+    markers: [{ x: fs[iPeak], y: T[iPeak], color: css('--accent'), label: `peak ${T[iPeak].toFixed(1)}× at ${fs[iPeak].toFixed(2)} Hz` }],
+  });
+
+  anim.frame = 0;
+}
+
+// Wiring
+['m', 'k', 'c', 'amp'].forEach(id => $(id).addEventListener('input', update));
+
+$('road').addEventListener('click', e => {
+  const btn = e.target.closest('button');
+  if (!btn) return;
+  document.querySelectorAll('#road button').forEach(b => b.classList.toggle('active', b === btn));
+  state.road = btn.dataset.road;
+  $('regen').hidden = state.road !== 'random';
+  update();
+});
+$('regen').addEventListener('click', () => { state.seed++; update(); });
+
+$('play').addEventListener('click', () => {
+  anim.playing = !anim.playing;
+  $('play').textContent = anim.playing ? 'Pause' : 'Play';
+});
+$('restart').addEventListener('click', () => { anim.frame = 0; });
+$('speed').addEventListener('change', e => { anim.speed = +e.target.value; });
+
+new ResizeObserver(() => update()).observe(document.querySelector('.plots'));
+
+update();
+requestAnimationFrame(tick);
+</script>
+</body>
+</html>

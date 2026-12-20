@@ -217,14 +217,9 @@ out["spring_force_total"]  # N, time history for fatigue analysis
 
 How to Run
 
-If simulation is Python-based:
+Web dashboard: download index.html and double-click it. It runs in any browser, offline, with no install.
 
-pip install -r requirements.txt
-python main.py
-
-If using web version:
-
-Open the HTML file in a browser.
+Python core: pip install -r requirements.txt, then python suspension_core.py
 
 Author
 Obi Umeh 
